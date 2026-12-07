@@ -1,3 +1,5 @@
+mod proxy;
+
 use crate::config::{Config, Credentials};
 use crate::error::{Result, SteamSessionError};
 
@@ -24,24 +26,39 @@ impl SteamClient {
             .await
             .map_err(SteamSessionError::ServerDiscovery)?;
 
-        let mut connection = match &self.config.credentials {
-            Credentials::Anonymous => {
-                tracing::info!("Connecting anonymously to Steam");
-                Connection::anonymous(&server_list)
-                    .await
-                    .map_err(|e| SteamSessionError::SessionInit(e.to_string()))?
-            }
-            Credentials::UserPass { username, password } => {
-                tracing::info!("Logging in as {}", username);
-                let auth_handler = UserProvidedAuthConfirmationHandler::new(
-                    tokio::io::stdin(),
-                    tokio::io::stdout(),
-                );
-                let guard_store = FileGuardDataStore::user_cache();
+        let proxy = proxy::resolve(self.config.proxy.as_ref(), |name| std::env::var(name).ok())
+            .map_err(SteamSessionError::from)?;
 
-                Connection::login(&server_list, username, password, guard_store, auth_handler)
-                    .await
-                    .map_err(|e| SteamSessionError::LoginFailed(e.to_string()))?
+        let mut connection = match proxy {
+            Some(proxy) => proxy::establish(&server_list, &proxy, &self.config.credentials).await?,
+            None => {
+                tracing::debug!("no proxy configured; using direct websocket transport");
+                match &self.config.credentials {
+                    Credentials::Anonymous => {
+                        tracing::info!("Connecting anonymously to Steam");
+                        Connection::anonymous(&server_list)
+                            .await
+                            .map_err(|e| SteamSessionError::SessionInit(e.to_string()))?
+                    }
+                    Credentials::UserPass { username, password } => {
+                        tracing::info!("Logging in as {}", username);
+                        let auth_handler = UserProvidedAuthConfirmationHandler::new(
+                            tokio::io::stdin(),
+                            tokio::io::stdout(),
+                        );
+                        let guard_store = FileGuardDataStore::user_cache();
+
+                        Connection::login(
+                            &server_list,
+                            username,
+                            password,
+                            guard_store,
+                            auth_handler,
+                        )
+                        .await
+                        .map_err(|e| SteamSessionError::LoginFailed(e.to_string()))?
+                    }
+                }
             }
         };
 

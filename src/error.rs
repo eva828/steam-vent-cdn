@@ -14,6 +14,28 @@ pub enum SteamSessionError {
 
     #[error("Steam API call failed")]
     ApiCallFailed(#[source] Box<steam_vent::NetworkError>),
+
+    #[error(transparent)]
+    Proxy(#[from] ProxyError),
+}
+
+/// Errors raised while connecting to a Steam CM server through an HTTP proxy.
+///
+/// Proxy credentials are never stored in these variants, so the messages are safe to log.
+#[derive(Error, Debug)]
+#[non_exhaustive]
+pub enum ProxyError {
+    #[error("Invalid proxy configuration: {0}")]
+    InvalidConfig(String),
+
+    #[error("Proxy authentication failed (HTTP 407): {0}")]
+    AuthenticationRequired(String),
+
+    #[error("No Steam CM websocket candidate on port 443 (server list has {total} entries)")]
+    NoEligibleCandidates { total: usize },
+
+    #[error("All Steam CM candidates failed via proxy {proxy}: {details}")]
+    AllCandidatesFailed { proxy: String, details: String },
 }
 
 impl From<steam_vent::NetworkError> for SteamSessionError {
